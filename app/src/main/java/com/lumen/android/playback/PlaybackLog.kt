@@ -18,7 +18,7 @@ object PlaybackLog {
     private var file: File? = null
     private val time = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
 
-    fun init(context: Context) = synchronized(lock) {
+    fun init(context: Context): Unit = synchronized(lock) {
         if (file != null) return
         val f = File(context.filesDir, "playback.log")
         file = f
@@ -31,16 +31,18 @@ object PlaybackLog {
         }
     }
 
-    fun add(message: String) = synchronized(lock) {
+    fun add(message: String): Unit = synchronized(lock) {
         lines.addLast("${time.format(Date())}  $message")
         while (lines.size > KEEP) lines.removeFirst()
         runCatching { file?.writeText(lines.joinToString("\n", postfix = "\n")) }
+        Unit
     }
 
     fun text(): String = synchronized(lock) { lines.joinToString("\n") }
 
-    fun clear() = synchronized(lock) {
+    fun clear(): Unit = synchronized(lock) {
         lines.clear()
         runCatching { file?.delete() }
+        Unit
     }
 }

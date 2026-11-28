@@ -79,7 +79,7 @@ class BalanceVolume(
         val g = if (on && id != null) gains[id] ?: 1.0 else 1.0
         player.volume = min(g, 1.0).toFloat()
         Volume.boost = max(g, 1.0).toFloat()
-        if (id != null) PlaybackLog.add("balance: gain ${"%.2f".format(g)} (${if (id in gains) "measured" else "not measured yet"})")
+        if (id != null) PlaybackLog.add("balance: gain ${"%.2f".format(g)} (${if (gains.containsKey(id)) "measured" else "not measured yet"})")
     }
 
     private fun start() {
