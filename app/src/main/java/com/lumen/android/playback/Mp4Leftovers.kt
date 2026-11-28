@@ -120,12 +120,20 @@ class Mp4LeftoversDataSource(private val context: Context, private val upstream:
         return runCatching {
             context.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
                 FileInputStream(fd.fileDescriptor).channel.use { ch ->
-                    val found = Mp4Leftovers.find(ch.size()) { at, buf, len -> ch.read(ByteBuffer.wrap(buf, 0, len), at) }
-                    if (found.isNotEmpty()) PlaybackLog.add("hiding ${found.size} leftover encryption boxes")
+                    val found = Mp4Leftovers.find(ch.size()) { at, buf, len ->
+                        // Media files come through FUSE, which can hand back less than asked for.
+                        val b = ByteBuffer.wrap(buf, 0, len)
+                        while (b.hasRemaining() && ch.read(b, at + b.position()) > 0) Unit
+                        b.position()
+                    }
+                    PlaybackLog.add("scan: ${found.size} leftover encryption boxes")
                     found
                 }
             }
-        }.getOrNull() ?: LongArray(0)
+        }.getOrElse {
+            PlaybackLog.add("scan failed: $it")
+            null
+        } ?: LongArray(0)
     }
 
     override fun addTransferListener(transferListener: TransferListener) = upstream.addTransferListener(transferListener)
