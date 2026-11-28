@@ -22,7 +22,9 @@ import java.nio.ByteBuffer
 object Mp4Leftovers {
     private val FREE = "free".toByteArray()
     private val LEFTOVERS = setOf("senc", "saiz", "saio")
-    private val ENCRYPTED = listOf("sinf", "enca", "encv").map { it.toByteArray() }
+    // Only an enca/encv sample entry means encrypted, as for ExoPlayer: these
+    // files keep a sinf box too, inside a plain mp4a entry.
+    private val ENCRYPTED = listOf("enca", "encv").map { it.toByteArray() }
     private const val MAX_MOOV = 16 shl 20
 
     /**

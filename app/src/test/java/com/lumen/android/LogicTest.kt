@@ -152,8 +152,9 @@ class LogicTest {
         return ByteBuffer.allocate(8 + content.size).putInt(8 + content.size).put(type.toByteArray()).put(content).array()
     }
 
+    // Like the real files: a plain mp4a entry that still holds its sinf.
     private fun fragmentedMp4(sampleEntry: String): ByteArray = box("ftyp", ByteArray(8)) +
-        box("moov", box("trak", box("stsd", box(sampleEntry, ByteArray(20))))) +
+        box("moov", box("trak", box("stsd", box(sampleEntry, ByteArray(20), box("sinf", box("frma", "mp4a".toByteArray())))))) +
         box("moof", box("mfhd", ByteArray(8)), box("traf", box("tfhd", ByteArray(8)), box("senc", ByteArray(12)),
             box("saiz", ByteArray(9)), box("saio", ByteArray(12)), box("trun", ByteArray(12)))) +
         box("mdat", ByteArray(32))
