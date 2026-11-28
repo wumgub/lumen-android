@@ -18,6 +18,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.lumen.android.migration.WebViewImport
 import com.lumen.android.model.Track
+import com.lumen.android.playback.PlaybackLog
 import com.lumen.android.playback.PlaybackService
 import com.lumen.android.playback.PlayerActions
 import com.lumen.android.playback.PlayerState
@@ -85,6 +86,7 @@ class LumenActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PlaybackLog.init(this)
         val prefs = getSharedPreferences("lumen", Context.MODE_PRIVATE)
         themeController = ThemeController(prefs)
         Volume.level = prefs.getFloat(PlaybackService.KEY_VOLUME, 1f)
@@ -108,7 +110,11 @@ class LumenActivity : ComponentActivity() {
         val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
         controllerFuture = MediaController.Builder(this, token).buildAsync()
         controllerFuture.addListener({
-            val c = controllerFuture.get()
+            val c = runCatching { controllerFuture.get() }.getOrElse {
+                PlaybackLog.add("couldn't connect to the player: $it")
+                return@addListener
+            }
+            PlaybackLog.add("connected to the player (${c.mediaItemCount} in queue, state ${c.playbackState})")
             controller = c
             c.addListener(playerListener)
             playerState.isPlaying.value = c.isPlaying
@@ -179,14 +185,16 @@ class LumenActivity : ComponentActivity() {
     }
 
     private fun play(tracks: List<Track>, index: Int) {
-        val c = controller ?: return
+        val c = controller ?: return PlaybackLog.add("play: not connected to the player")
+        PlaybackLog.add("play: ${tracks.getOrNull(index)?.title} (${index + 1} of ${tracks.size})")
         c.setMediaItems(tracks.map { it.toMediaItem() }, index, 0L)
         c.prepare()
         c.play()
     }
 
     private fun togglePlay() {
-        val c = controller ?: return
+        val c = controller ?: return PlaybackLog.add("play/pause: not connected to the player")
+        PlaybackLog.add("play/pause: playing=${c.isPlaying} state=${c.playbackState} playWhenReady=${c.playWhenReady} suppressed=${c.playbackSuppressionReason}")
         if (c.isPlaying) {
             c.pause()
         } else {

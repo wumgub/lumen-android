@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -78,29 +79,40 @@ class BalanceVolume(
         val g = if (on && id != null) gains[id] ?: 1.0 else 1.0
         player.volume = min(g, 1.0).toFloat()
         Volume.boost = max(g, 1.0).toFloat()
+        if (id != null) PlaybackLog.add("balance: gain ${"%.2f".format(g)} (${if (id in gains) "measured" else "not measured yet"})")
     }
 
     private fun start() {
         if (measuring?.isActive == true) return
         measuring = scope.launch(worker) {
-            // Measurements from before MEASURE_VERSION are redone: older ones
-            // misread hi-res songs as noise and turned them right down.
-            val stored = dao.all().filter { it.fileKey.startsWith("$MEASURE_VERSION:") }.associateBy { it.mediaId }
-            for (row in stored.values) {
-                val lufs = row.lufs ?: continue
-                gains[row.mediaId] = gainFor(lufs, row.peak ?: 1.0)
+            try {
+                measure()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                // A bad file or a full disk mustn't take playback down with it.
+                PlaybackLog.add("balance: stopped measuring: $e")
             }
-            main.post { apply() }
-            val todo = songs().filter { (id, key) -> stored[id]?.fileKey != key }.toMutableList()
-            while (todo.isNotEmpty() && on) {
-                val i = first.firstNotNullOfOrNull { f -> todo.indexOfFirst { it.first == f }.takeIf { it >= 0 } } ?: 0
-                val (id, key) = todo.removeAt(i)
-                val uri = ContentUris.withAppendedId(collection(), id)
-                val l = measureLoudness(context, uri)
-                dao.put(LoudnessEntity(id, l?.lufs, l?.peak, key))
-                // Takes effect from the song's next start, never halfway through.
-                if (l != null) gains[id] = gainFor(l.lufs, l.peak)
-            }
+        }
+    }
+
+    private suspend fun measure() {
+        // Measurements from before MEASURE_VERSION are redone: older ones
+        // misread hi-res songs as noise and turned them right down.
+        val stored = dao.all().filter { it.fileKey.startsWith("$MEASURE_VERSION:") }.associateBy { it.mediaId }
+        for (row in stored.values) {
+            val lufs = row.lufs ?: continue
+            gains[row.mediaId] = gainFor(lufs, row.peak ?: 1.0)
+        }
+        main.post { apply() }
+        val todo = songs().filter { (id, key) -> stored[id]?.fileKey != key }.toMutableList()
+        while (todo.isNotEmpty() && on) {
+            val i = first.firstNotNullOfOrNull { f -> todo.indexOfFirst { it.first == f }.takeIf { it >= 0 } } ?: 0
+            val (id, key) = todo.removeAt(i)
+            val uri = ContentUris.withAppendedId(collection(), id)
+            val l = measureLoudness(context, uri)
+            dao.put(LoudnessEntity(id, l?.lufs, l?.peak, key))
+            // Takes effect from the song's next start, never halfway through.
+            if (l != null) gains[id] = gainFor(l.lufs, l.peak)
         }
     }
 

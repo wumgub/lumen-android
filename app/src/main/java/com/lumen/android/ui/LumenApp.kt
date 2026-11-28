@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -111,6 +112,7 @@ import com.lumen.android.library.fold
 import com.lumen.android.model.Track
 import com.lumen.android.playback.BalanceVolume
 import com.lumen.android.playback.ListenTracker
+import com.lumen.android.playback.PlaybackLog
 import com.lumen.android.playback.PlayerActions
 import com.lumen.android.playback.PlayerState
 import com.lumen.android.playback.Volume
@@ -1064,6 +1066,7 @@ private fun SettingsScreen(
     val iconFollows by themeController.iconFollowsTheme.collectAsState()
     val iconChoice by themeController.iconChoice.collectAsState()
     var showEditor by remember { mutableStateOf(false) }
+    var showLog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -1226,6 +1229,8 @@ private fun SettingsScreen(
                     is UpdateResult.Failed -> Text(u.message, color = LumenDim, fontSize = 13.sp)
                     null -> {}
                 }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { showLog = true }) { Text("Playback log", color = LumenFg) }
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -1233,7 +1238,43 @@ private fun SettingsScreen(
         if (showEditor) {
             CustomThemeEditor(themeController) { showEditor = false }
         }
+        if (showLog) {
+            PlaybackLogDialog { showLog = false }
+        }
     }
+}
+
+/** What playback has been doing, to read or share when something goes wrong. */
+@Composable
+private fun PlaybackLogDialog(onDone: () -> Unit) {
+    val context = LocalContext.current
+    var text by remember { mutableStateOf(PlaybackLog.text()) }
+    AlertDialog(
+        onDismissRequest = onDone,
+        confirmButton = {
+            TextButton(onClick = {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                context.startActivity(Intent.createChooser(send, "Share playback log"))
+            }) { Text("Share", color = LumenAccent) }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { PlaybackLog.clear(); text = "" }) { Text("Clear", color = LumenDim) }
+                TextButton(onClick = onDone) { Text("Close", color = LumenDim) }
+            }
+        },
+        title = { Text("Playback log", color = LumenFg) },
+        text = {
+            Text(
+                text.ifEmpty { "Nothing yet. Try playing a song." },
+                color = LumenDim,
+                fontSize = 11.sp,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+            )
+        },
+        containerColor = LumenBg2,
+    )
 }
 
 /** Every launcher icon, theme ones first, as a wrapping grid of tappable thumbnails. */

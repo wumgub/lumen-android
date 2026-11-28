@@ -2,13 +2,19 @@ package com.lumen.android.playback
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.lumen.android.data.AppDatabase
@@ -48,6 +54,9 @@ class PlaybackService : MediaSessionService() {
         tracker = ListenTracker(player, AppDatabase.get(this).statsDao(), prefs, scope)
         balance = BalanceVolume(this, player, AppDatabase.get(this).loudnessDao(), prefs, scope)
         player.addListener(SkipBroken(player))
+        PlaybackLog.init(this)
+        PlaybackLog.add("service started, Lumen volume ${Volume.level}")
+        player.addAnalyticsListener(Logger(player, getSystemService(AudioManager::class.java)))
         session = MediaSession.Builder(this, player).build()
     }
 
@@ -74,6 +83,68 @@ class PlaybackService : MediaSessionService() {
 
         override fun onPlaybackStateChanged(state: Int) {
             if (state == Player.STATE_READY) failures = 0
+        }
+    }
+
+    /** Writes what playback is doing to [PlaybackLog]. */
+    private class Logger(private val player: ExoPlayer, private val audio: AudioManager?) : AnalyticsListener {
+        private fun state(s: Int) = when (s) {
+            Player.STATE_IDLE -> "idle"
+            Player.STATE_BUFFERING -> "buffering"
+            Player.STATE_READY -> "ready"
+            Player.STATE_ENDED -> "ended"
+            else -> "$s"
+        }
+
+        override fun onMediaItemTransition(t: AnalyticsListener.EventTime, item: MediaItem?, reason: Int) {
+            PlaybackLog.add("song: ${item?.mediaMetadata?.title} <${item?.localConfiguration?.uri}>")
+        }
+
+        override fun onPlaybackStateChanged(t: AnalyticsListener.EventTime, s: Int) {
+            PlaybackLog.add("state: ${state(s)}")
+        }
+
+        override fun onIsPlayingChanged(t: AnalyticsListener.EventTime, playing: Boolean) {
+            if (!playing) {
+                PlaybackLog.add("paused (playWhenReady=${player.playWhenReady}, suppressed=${player.playbackSuppressionReason})")
+                return
+            }
+            val media = audio?.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val max = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            PlaybackLog.add(
+                "playing: phone volume $media/$max, player volume ${player.volume}, " +
+                    "Lumen volume ${Volume.level}, boost ${Volume.boost}",
+            )
+        }
+
+        override fun onPlayerError(t: AnalyticsListener.EventTime, error: PlaybackException) {
+            val causes = generateSequence(error.cause) { it.cause }.take(5)
+                .joinToString(" <- ") { "${it.javaClass.simpleName}: ${it.message}" }
+            PlaybackLog.add("ERROR ${error.errorCodeName}: ${error.message} | $causes")
+        }
+
+        override fun onAudioInputFormatChanged(t: AnalyticsListener.EventTime, f: Format, e: DecoderReuseEvaluation?) {
+            PlaybackLog.add("format: ${f.sampleMimeType} ${f.sampleRate} Hz, ${f.channelCount} ch, pcm ${f.pcmEncoding}")
+        }
+
+        override fun onAudioDecoderInitialized(t: AnalyticsListener.EventTime, name: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+            PlaybackLog.add("decoder: $name")
+        }
+
+        override fun onAudioTrackInitialized(t: AnalyticsListener.EventTime, c: AudioSink.AudioTrackConfig) {
+            PlaybackLog.add("output: ${c.sampleRate} Hz, encoding ${c.encoding}, offload ${c.offload}")
+        }
+
+        override fun onAudioSinkError(t: AnalyticsListener.EventTime, e: Exception) {
+            PlaybackLog.add("sink error: ${e.javaClass.simpleName}: ${e.message}")
+        }
+
+        override fun onAudioCodecError(t: AnalyticsListener.EventTime, e: Exception) {
+            PlaybackLog.add("codec error: ${e.javaClass.simpleName}: ${e.message}")
+        }
+
+        override fun onAudioUnderrun(t: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) {
+            PlaybackLog.add("underrun: ${elapsedSinceLastFeedMs} ms since last feed")
         }
     }
 
