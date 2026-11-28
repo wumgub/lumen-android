@@ -3,6 +3,7 @@ package com.lumen.android
 import androidx.media3.common.C
 import com.lumen.android.library.fold
 import com.lumen.android.playback.AudioTap
+import com.lumen.android.playback.Mp4Leftovers
 import com.lumen.android.playback.R128
 import com.lumen.android.theme.APP_ICONS
 import com.lumen.android.theme.IconSwitcher
@@ -144,5 +145,50 @@ class LogicTest {
     fun customPicksTheClosestIcon() {
         assertEquals("red", IconSwitcher.nearest(0xF04040))
         assertEquals("green", IconSwitcher.nearest(0x30E890))
+    }
+
+    private fun box(type: String, vararg body: ByteArray): ByteArray {
+        val content = body.fold(ByteArray(0)) { a, b -> a + b }
+        return ByteBuffer.allocate(8 + content.size).putInt(8 + content.size).put(type.toByteArray()).put(content).array()
+    }
+
+    private fun fragmentedMp4(sampleEntry: String): ByteArray = box("ftyp", ByteArray(8)) +
+        box("moov", box("trak", box("stsd", box(sampleEntry, ByteArray(20))))) +
+        box("moof", box("mfhd", ByteArray(8)), box("traf", box("tfhd", ByteArray(8)), box("senc", ByteArray(12)),
+            box("saiz", ByteArray(9)), box("saio", ByteArray(12)), box("trun", ByteArray(12)))) +
+        box("mdat", ByteArray(32))
+
+    private fun leftovers(file: ByteArray) = Mp4Leftovers.find(file.size.toLong()) { at, buf, len ->
+        val n = minOf(len, file.size - at.toInt()).coerceAtLeast(0)
+        System.arraycopy(file, at.toInt(), buf, 0, n)
+        n
+    }
+
+    @Test
+    fun leftoverEncryptionBoxesAreHidden() {
+        val file = fragmentedMp4("mp4a")
+        val types = leftovers(file)
+        assertEquals(3, types.size)
+        // Patch it in uneven reads, as the player does.
+        val out = file.copyOf()
+        var pos = 0
+        for (chunk in listOf(7, 50, 3, 1000)) {
+            val n = minOf(chunk, out.size - pos)
+            if (n <= 0) break
+            Mp4Leftovers.patch(out, pos, n, pos.toLong(), types)
+            pos += n
+        }
+        val text = String(out, Charsets.ISO_8859_1)
+        assertTrue("senc" !in text && "saiz" !in text && "saio" !in text)
+        assertTrue("trun" in text && "tfhd" in text)
+        assertEquals(file.size, out.size)
+        assertEquals(3, Regex("free").findAll(text).count())
+    }
+
+    @Test
+    fun realEncryptionAndOtherFilesAreLeftAlone() {
+        assertEquals(0, leftovers(fragmentedMp4("enca")).size)
+        assertEquals(0, leftovers("ID3".toByteArray() + ByteArray(200)).size)
+        assertEquals(0, leftovers(ByteArray(0)).size)
     }
 }
