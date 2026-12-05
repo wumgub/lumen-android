@@ -22,12 +22,17 @@ import com.lumen.android.data.AppDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 /**
  * Hosts the ExoPlayer in a MediaSessionService so playback keeps running in the
  * background with lockscreen / notification controls. The audio path carries
  * Lumen's volume stage (up to 150%) and the visualizer tap, and the service
- * records listening stats and evens out loudness (Balance volume).
+ * records listening stats, evens out loudness (Balance volume) and runs the
+ * sleep timer.
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -36,6 +41,7 @@ class PlaybackService : MediaSessionService() {
     private var tracker: ListenTracker? = null
     private var balance: BalanceVolume? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
         super.onCreate()
@@ -60,6 +66,36 @@ class PlaybackService : MediaSessionService() {
         PlaybackLog.add("service started, Lumen volume ${Volume.level}")
         player.addAnalyticsListener(Logger(player, getSystemService(AudioManager::class.java)))
         session = MediaSession.Builder(this, player).build()
+        main.launch { runSleepTimer(player) }
+    }
+
+    /**
+     * Fade out over the sleep timer's last seconds, then pause. The fade is
+     * its own factor in Lumen's gain stage, so the volume setting and Balance
+     * volume (which uses the player's volume) are left alone.
+     */
+    private suspend fun runSleepTimer(player: ExoPlayer) {
+        SleepTimer.running.collectLatest { r ->
+            Volume.fade = 1f
+            if (r == null) return@collectLatest
+            while (true) {
+                val left = SleepTimer.leftMs(r)
+                if (left == 0L) {
+                    player.pause()
+                    // Back to full once the pause has reached the speaker.
+                    delay(300)
+                    Volume.fade = 1f
+                    SleepTimer.finished()
+                    return@collectLatest
+                }
+                if (left <= SleepTimer.FADE_MS) {
+                    Volume.fade = SleepTimer.fadeFactor(left)
+                    delay(50)
+                } else {
+                    delay((left - SleepTimer.FADE_MS).coerceAtMost(1000L))
+                }
+            }
+        }
     }
 
     /**
@@ -161,6 +197,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        main.cancel()
         tracker?.release()
         tracker = null
         balance?.release()

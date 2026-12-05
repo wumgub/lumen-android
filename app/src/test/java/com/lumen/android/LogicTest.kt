@@ -5,6 +5,11 @@ import com.lumen.android.library.fold
 import com.lumen.android.playback.AudioTap
 import com.lumen.android.playback.Mp4Leftovers
 import com.lumen.android.playback.R128
+import com.lumen.android.playback.SleepTimer
+import com.lumen.android.playback.Volume
+import com.lumen.android.ui.cpuPercent
+import com.lumen.android.ui.formatKb
+import com.lumen.android.viz.demoSignal
 import com.lumen.android.theme.APP_ICONS
 import com.lumen.android.theme.IconSwitcher
 import com.lumen.android.theme.PRESET_TOKENS
@@ -21,6 +26,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -191,5 +197,79 @@ class LogicTest {
         assertEquals(0, leftovers(fragmentedMp4("enca")).size)
         assertEquals(0, leftovers("ID3".toByteArray() + ByteArray(200)).size)
         assertEquals(0, leftovers(ByteArray(0)).size)
+    }
+
+    @Test
+    fun sleepTimerReadsTypedTimes() {
+        assertEquals(45, SleepTimer.parseMinutes("45"))
+        assertEquals(45, SleepTimer.parseMinutes(" 45 min "))
+        assertEquals(45, SleepTimer.parseMinutes("45mins"))
+        assertEquals(45, SleepTimer.parseMinutes("45m"))
+        assertEquals(60, SleepTimer.parseMinutes("1h"))
+        assertEquals(90, SleepTimer.parseMinutes("1h30"))
+        assertEquals(90, SleepTimer.parseMinutes("1h30m"))
+        assertEquals(90, SleepTimer.parseMinutes("1:30"))
+        assertEquals(90, SleepTimer.parseMinutes("1.5h"))
+        assertNull(SleepTimer.parseMinutes(""))
+        assertNull(SleepTimer.parseMinutes("0"))
+        assertNull(SleepTimer.parseMinutes("soon"))
+        assertNull(SleepTimer.parseMinutes("-5"))
+        assertNull(SleepTimer.parseMinutes("h"))
+        assertNull(SleepTimer.parseMinutes("2000"))
+    }
+
+    @Test
+    fun sleepTimerFadesOverItsLastFifteenSeconds() {
+        assertEquals(15_000L, SleepTimer.FADE_MS)
+        assertEquals(1f, SleepTimer.fadeFactor(60_000), 0f)
+        assertEquals(1f, SleepTimer.fadeFactor(SleepTimer.FADE_MS), 0f)
+        assertEquals(0.25f, SleepTimer.fadeFactor(SleepTimer.FADE_MS / 2), 1e-6f)
+        assertEquals(0f, SleepTimer.fadeFactor(0), 0f)
+        // Always getting quieter as the end nears.
+        var last = 2f
+        for (ms in SleepTimer.FADE_MS downTo 0 step 500) {
+            val f = SleepTimer.fadeFactor(ms)
+            assertTrue(f < last)
+            last = f
+        }
+        assertEquals("12:34", SleepTimer.formatLeft(754_000))
+        assertEquals("1:00", SleepTimer.formatLeft(59_200))
+        assertEquals("1:02:03", SleepTimer.formatLeft(3_723_000))
+    }
+
+    @Test
+    fun fadeIsPartOfLumensGain() {
+        Volume.level = 1.2f
+        Volume.boost = 1.1f
+        Volume.fade = 0.5f
+        assertEquals(1.2f * 1.1f * 0.5f, Volume.gain, 1e-6f)
+        Volume.level = 1f
+        Volume.boost = 1f
+        Volume.fade = 1f
+        assertEquals(1f, Volume.gain, 0f)
+    }
+
+    @Test
+    fun debugOverlayNumbers() {
+        assertEquals(50f, cpuPercent(500, 1000), 1e-4f)
+        assertEquals(150f, cpuPercent(1500, 1000), 1e-4f)
+        assertEquals(0f, cpuPercent(0, 0), 0f)
+        assertEquals("120 MB", formatKb(120 * 1024))
+        assertEquals("1.50 GB", formatKb(1536 * 1024))
+    }
+
+    @Test
+    fun demoSignalLooksLikeMusic() {
+        val spectrum = Spectrum()
+        for (frame in 0 until 30) {
+            demoSignal(spectrum.samples, 0.2f + frame / 60f)
+            spectrum.analyse(1 / 60f)
+        }
+        val f = spectrum.frame
+        assertTrue(spectrum.samples.all { it in -1f..1f })
+        assertTrue(f.level > 0.05f)
+        assertTrue(f.bass > 0f && f.mid > 0f && f.treble > 0f)
+        // Not silence in the waveform either.
+        assertTrue(f.wave.any { it != 128 })
     }
 }

@@ -20,6 +20,11 @@ object Volume {
 
     /** Balance volume's boost for the current song (1 = none); see BalanceVolume. */
     @Volatile var boost = 1f
+
+    /** The sleep timer's fade-out (1 = none); see SleepTimer. */
+    @Volatile var fade = 1f
+
+    val gain: Float get() = level * boost * fade
 }
 
 /**
@@ -30,7 +35,7 @@ object Volume {
 @OptIn(UnstableApi::class)
 class GainProcessor : BaseAudioProcessor() {
 
-    private var gain = Volume.level * Volume.boost
+    private var gain = Volume.gain
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) {
@@ -46,7 +51,7 @@ class GainProcessor : BaseAudioProcessor() {
         val out = replaceOutputBuffer(size)
         // Glide from the last buffer's gain to this one's, so a change can't click.
         val from = gain
-        gain = Volume.level * Volume.boost
+        gain = Volume.gain
         val n = size / (if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT) 2 else 4)
         val step = (gain - from) / max(n, 1)
         var g = from

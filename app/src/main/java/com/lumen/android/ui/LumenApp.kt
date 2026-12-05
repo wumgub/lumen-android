@@ -12,6 +12,11 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -37,7 +42,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -70,6 +77,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -115,6 +123,7 @@ import com.lumen.android.playback.ListenTracker
 import com.lumen.android.playback.PlaybackLog
 import com.lumen.android.playback.PlayerActions
 import com.lumen.android.playback.PlayerState
+import com.lumen.android.playback.SleepTimer
 import com.lumen.android.playback.Volume
 import com.lumen.android.theme.APP_ICONS
 import com.lumen.android.theme.AppIcon
@@ -156,6 +165,14 @@ private class SongMenu(
     val goToAlbum: (Track) -> Unit,
     val removeFromPlaylist: ((Track) -> Unit)? = null,
 )
+
+/**
+ * Set when Now Playing closes, so the song list on screen jumps to the song
+ * that's playing. Whichever list is showing takes it (or a tab change drops it).
+ */
+private class JumpToPlaying {
+    var pending by mutableStateOf(false)
+}
 
 private enum class SongSort(val label: String) {
     Title("Title"), Artist("Artist"), Album("Album"), Added("Date added"), Year("Year"), Duration("Duration")
@@ -223,6 +240,13 @@ fun LumenApp(playerState: PlayerState, actions: PlayerActions, themeController: 
     var showNowPlaying by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
+    var showSleep by remember { mutableStateOf(false) }
+    var debugOverlay by remember { mutableStateOf(prefs.getBoolean(KEY_DEBUG_OVERLAY, false)) }
+    val jump = remember { JumpToPlaying() }
+    fun closeNowPlaying() {
+        showNowPlaying = false
+        jump.pending = true
+    }
     var immersive by remember { mutableStateOf(false) }
     var sort by remember {
         mutableStateOf(
@@ -268,7 +292,7 @@ fun LumenApp(playerState: PlayerState, actions: PlayerActions, themeController: 
     BackHandler(immersive) { immersive = false }
     BackHandler(showSettings) { showSettings = false }
     BackHandler(showQueue) { showQueue = false }
-    BackHandler(showNowPlaying && !showQueue && !immersive) { showNowPlaying = false }
+    BackHandler(showNowPlaying && !showQueue && !immersive) { closeNowPlaying() }
     BackHandler(!showNowPlaying && query.isNotEmpty()) { query = "" }
     BackHandler(!showNowPlaying && query.isEmpty() && detail != null) { detail = null }
 
@@ -284,6 +308,7 @@ fun LumenApp(playerState: PlayerState, actions: PlayerActions, themeController: 
                         tab = it
                         detail = null
                         query = ""
+                        jump.pending = false
                     }
                 }
             },
@@ -296,7 +321,7 @@ fun LumenApp(playerState: PlayerState, actions: PlayerActions, themeController: 
                         query.isNotBlank() -> {
                             val q = fold(query.trim())
                             val found = remember(tracks, q) { tracks.filter { matchesSearch(it, q) } }
-                            SongList(found, currentId, actions, menu)
+                            SongList(found, currentId, actions, menu, jump)
                         }
                         d is Detail.Artist -> {
                             val list = remember(tracks, d) {
@@ -304,7 +329,7 @@ fun LumenApp(playerState: PlayerState, actions: PlayerActions, themeController: 
                                     .sortedWith(compareBy({ it.album.lowercase() }, { it.discNo }, { it.trackNo }))
                             }
                             DetailScreen(
-                                d.name, "${list.size} songs", null, list, currentId, actions, menu,
+                                d.name, "${list.size} songs", null, list, currentId, actions, menu, jump,
                                 onRename = { renamingArtist = d.name },
                             ) { detail = null }
                         }
@@ -315,7 +340,7 @@ fun LumenApp(playerState: PlayerState, actions: PlayerActions, themeController: 
                             val art = remember(list, covers, tracks) { albumArt(list, covers[d.name], tracks) }
                             DetailScreen(
                                 d.name, list.firstOrNull()?.artist?.ifBlank { UNKNOWN_ARTIST } ?: "",
-                                art, list, currentId, actions, menu,
+                                art, list, currentId, actions, menu, jump,
                                 onRename = { renamingAlbum = d.name },
                                 onCover = { coverFor = d.name },
                             ) { detail = null }
@@ -332,7 +357,7 @@ fun LumenApp(playerState: PlayerState, actions: PlayerActions, themeController: 
                                 menu.removeFromAlbum, menu.goToArtist, menu.goToAlbum,
                                 removeFromPlaylist = { t -> playlistVm.removeFromPlaylist(d.id, t.id) },
                             )
-                            DetailScreen(d.name, "${list.size} songs", null, list, currentId, actions, playlistMenu) {
+                            DetailScreen(d.name, "${list.size} songs", null, list, currentId, actions, playlistMenu, jump) {
                                 detail = null
                             }
                         }
@@ -347,7 +372,7 @@ fun LumenApp(playerState: PlayerState, actions: PlayerActions, themeController: 
                                     sort = it
                                     prefs.edit().putString("sort", it.by.name).putBoolean("sortDesc", it.desc).apply()
                                 }
-                                SongList(sorted, currentId, actions, menu)
+                                SongList(sorted, currentId, actions, menu, jump)
                             }
                         }
                         tab == 1 -> ArtistsScreen(tracks) { detail = Detail.Artist(it) }
@@ -358,11 +383,27 @@ fun LumenApp(playerState: PlayerState, actions: PlayerActions, themeController: 
         }
 
         if (showNowPlaying) {
+            val playing = remember(tracks, currentId) { tracks.firstOrNull { it.id == currentId } }
             NowPlaying(
                 playerState, actions, prefs,
-                onQueue = { showQueue = true },
+                menu = NowPlayingMenu(
+                    track = playing,
+                    queue = { showQueue = true },
+                    sleep = { showSleep = true },
+                    addToPlaylist = { addTrack = it },
+                    edit = { editing = it },
+                    // Leaving Now Playing for the album or artist lands on the song in its list.
+                    showAlbum = {
+                        menu.goToAlbum(it)
+                        closeNowPlaying()
+                    },
+                    showArtist = {
+                        menu.goToArtist(it)
+                        closeNowPlaying()
+                    },
+                ),
                 onImmersive = { immersive = true },
-            ) { showNowPlaying = false }
+            ) { closeNowPlaying() }
         }
         if (showQueue) {
             QueueScreen(playerState, actions) { showQueue = false }
@@ -371,7 +412,13 @@ fun LumenApp(playerState: PlayerState, actions: PlayerActions, themeController: 
             ImmersiveVisualizer(playerState, prefs) { immersive = false }
         }
         if (showSettings) {
-            SettingsScreen(themeController, prefs) { showSettings = false }
+            SettingsScreen(themeController, prefs, debugOverlay, onDebugOverlay = {
+                debugOverlay = it
+                prefs.edit().putBoolean(KEY_DEBUG_OVERLAY, it).apply()
+            }) { showSettings = false }
+        }
+        if (showSleep) {
+            SleepTimerDialog { showSleep = false }
         }
         addTrack?.let { t ->
             AddToPlaylistDialog(playlistVm, t) { addTrack = null }
@@ -422,6 +469,10 @@ fun LumenApp(playerState: PlayerState, actions: PlayerActions, themeController: 
                 vm.setCoverFromTrack(album, t.id)
                 songArtFor = null
             }
+        }
+        if (debugOverlay) {
+            // Just under the status bar, over everything; it takes no touches.
+            DebugOverlay(Modifier.align(Alignment.TopCenter).systemBarsPadding().padding(top = 2.dp))
         }
     }
 }
@@ -524,10 +575,44 @@ private fun SongsHeader(count: Int, sort: SortState, onSort: (SortState) -> Unit
 }
 
 @Composable
-private fun SongList(tracks: List<Track>, currentId: Long?, actions: PlayerActions, menu: SongMenu) {
-    LazyColumn(Modifier.fillMaxSize()) {
-        itemsIndexed(tracks, key = { _, t -> t.id }) { index, track ->
-            SongRow(track, track.id == currentId, menu) { actions.play(tracks, index) }
+private fun SongList(tracks: List<Track>, currentId: Long?, actions: PlayerActions, menu: SongMenu, jump: JumpToPlaying) {
+    val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(jump.pending, tracks) {
+        // A playlist's songs arrive a moment later; wait for them.
+        if (!jump.pending || tracks.isEmpty()) return@LaunchedEffect
+        jump.pending = false
+        val i = tracks.indexOfFirst { it.id == currentId }
+        if (i < 0) return@LaunchedEffect
+        // Leave the list be if the song is already in full view.
+        val info = state.layoutInfo
+        val shown = info.visibleItemsInfo.firstOrNull { it.index == i }
+        if (shown != null && shown.offset >= info.viewportStartOffset && shown.offset + shown.size <= info.viewportEndOffset) {
+            return@LaunchedEffect
+        }
+        // A couple of songs above it, so it's clear where it sits.
+        state.scrollToItem((i - 2).coerceAtLeast(0))
+    }
+    val awayFromTop by remember { derivedStateOf { state.firstVisibleItemIndex > 3 } }
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state = state) {
+            itemsIndexed(tracks, key = { _, t -> t.id }) { index, track ->
+                SongRow(track, track.id == currentId, menu) { actions.play(tracks, index) }
+            }
+        }
+        AnimatedVisibility(
+            awayFromTop,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            enter = fadeIn() + scaleIn(),
+            exit = fadeOut() + scaleOut(),
+        ) {
+            Box(
+                Modifier.size(42.dp).clip(CircleShape).background(LumenAccent)
+                    .clickable { scope.launch { state.scrollToItem(0) } },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(painterResource(R.drawable.ic_arrow_up), contentDescription = "Back to top", tint = LumenOnAccent, modifier = Modifier.size(20.dp))
+            }
         }
     }
 }
@@ -671,6 +756,7 @@ private fun DetailScreen(
     currentId: Long?,
     actions: PlayerActions,
     menu: SongMenu,
+    jump: JumpToPlaying,
     onRename: (() -> Unit)? = null,
     onCover: (() -> Unit)? = null,
     onBack: () -> Unit,
@@ -709,7 +795,7 @@ private fun DetailScreen(
             OutlinedButton(onClick = { actions.addToQueue(tracks) }) { Text("Add to queue", color = LumenFg) }
         }
         Spacer(Modifier.height(4.dp))
-        SongList(tracks, currentId, actions, menu)
+        SongList(tracks, currentId, actions, menu, jump)
     }
 }
 
@@ -770,12 +856,23 @@ private fun MiniPlayer(playerState: PlayerState, actions: PlayerActions, onExpan
     }
 }
 
+/** What Now Playing's ⋮ menu can do; [track] is the song playing, if it's in the library. */
+private class NowPlayingMenu(
+    val track: Track?,
+    val queue: () -> Unit,
+    val sleep: () -> Unit,
+    val addToPlaylist: (Track) -> Unit,
+    val edit: (Track) -> Unit,
+    val showAlbum: (Track) -> Unit,
+    val showArtist: (Track) -> Unit,
+)
+
 @Composable
 private fun NowPlaying(
     playerState: PlayerState,
     actions: PlayerActions,
     prefs: android.content.SharedPreferences,
-    onQueue: () -> Unit,
+    menu: NowPlayingMenu,
     onImmersive: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -789,8 +886,11 @@ private fun NowPlaying(
     val volume by playerState.volume.collectAsState()
 
     var showViz by remember { mutableStateOf(prefs.getBoolean("showViz", true)) }
-    var vizKind by remember { mutableStateOf(VizKind.of(prefs.getString("viz", null))) }
+    // Picked in Settings, with a preview of each.
+    val vizKind = remember { VizKind.of(prefs.getString("viz", null)) }
     val fps = remember { prefs.getInt("vizFps", 60) }
+    var menuOpen by remember { mutableStateOf(false) }
+    val sleepLeft = sleepTimeLeft()
 
     var position by remember { mutableStateOf(0L) }
     var duration by remember { mutableStateOf(0L) }
@@ -819,44 +919,51 @@ private fun NowPlaying(
                         prefs.edit().putBoolean("showViz", it).apply()
                     }
                 }
-                IconButton(onClick = onQueue) {
-                    Icon(painterResource(R.drawable.ic_queue), contentDescription = "Queue", tint = LumenDim)
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(painterResource(R.drawable.ic_more), contentDescription = "More", tint = LumenDim)
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        @Composable
+                        fun item(label: String, action: () -> Unit) = DropdownMenuItem(
+                            text = { Text(label, color = LumenFg) },
+                            onClick = {
+                                menuOpen = false
+                                action()
+                            },
+                        )
+                        item("Queue", menu.queue)
+                        item(if (sleepLeft != null) "Sleep timer (${SleepTimer.formatLeft(sleepLeft)})" else "Sleep timer…", menu.sleep)
+                        menu.track?.let { t ->
+                            Divider(color = LumenBg3)
+                            item("Add to playlist") { menu.addToPlaylist(t) }
+                            item("Edit song…") { menu.edit(t) }
+                            Divider(color = LumenBg3)
+                            if (t.album.isNotBlank()) item("Show in album") { menu.showAlbum(t) }
+                            item("Show artist") { menu.showArtist(t) }
+                        }
+                    }
+                }
+            }
+            if (sleepLeft != null) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    SleepTimerChip(sleepLeft, menu.sleep)
                 }
             }
 
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (showViz) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
-                                .background(LumenBg2).clickable(onClick = onImmersive),
-                        ) {
-                            Visualizer(vizKind, LocalVizColors.current, fps, Modifier.fillMaxSize().padding(8.dp))
-                            Icon(
-                                painterResource(R.drawable.ic_fullscreen),
-                                contentDescription = "Full screen",
-                                tint = LumenDim,
-                                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).size(20.dp),
-                            )
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            VizKind.entries.forEach { k ->
-                                FilterChip(
-                                    selected = k == vizKind,
-                                    onClick = {
-                                        vizKind = k
-                                        prefs.edit().putString("viz", k.id).apply()
-                                    },
-                                    label = { Text(k.label, fontSize = 12.sp) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = LumenAccent,
-                                        selectedLabelColor = LumenOnAccent,
-                                        labelColor = LumenDim,
-                                    ),
-                                )
-                            }
-                        }
+                    Box(
+                        Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
+                            .background(LumenBg2).clickable(onClick = onImmersive),
+                    ) {
+                        Visualizer(vizKind, LocalVizColors.current, fps, Modifier.fillMaxSize().padding(8.dp))
+                        Icon(
+                            painterResource(R.drawable.ic_fullscreen),
+                            contentDescription = "Full screen",
+                            tint = LumenDim,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).size(20.dp),
+                        )
                     }
                 } else {
                     Artwork(art?.let { Uri.parse(it) }, Modifier.fillMaxWidth(0.82f).aspectRatio(1f), cornerDp = 16.dp, decodePx = null)
@@ -1058,6 +1165,8 @@ private fun SectionTitle(text: String) {
 private fun SettingsScreen(
     themeController: ThemeController,
     prefs: android.content.SharedPreferences,
+    debugOverlay: Boolean,
+    onDebugOverlay: (Boolean) -> Unit,
     onClose: () -> Unit,
 ) {
     val selected by themeController.themeId.collectAsState()
@@ -1075,6 +1184,7 @@ private fun SettingsScreen(
     var confirmClear by remember { mutableStateOf(false) }
     var cleared by remember { mutableStateOf(false) }
     var fps by remember { mutableStateOf(prefs.getInt("vizFps", 60)) }
+    var vizKind by remember { mutableStateOf(VizKind.of(prefs.getString("viz", null))) }
     val version = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
     }
@@ -1142,6 +1252,18 @@ private fun SettingsScreen(
                 )
 
                 SectionTitle("VISUALIZER")
+                Text("Style", color = LumenFg, fontSize = 15.sp)
+                Text("Shown in Now Playing and full screen", color = LumenDim, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    VizKind.entries.forEach { k ->
+                        VizPreview(k, k == vizKind, Modifier.weight(1f)) {
+                            vizKind = k
+                            prefs.edit().putString("viz", k.id).apply()
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
                 Text("Frame rate", color = LumenFg, fontSize = 15.sp)
                 Text("Lower is easier on the battery", color = LumenDim, fontSize = 12.sp)
                 Spacer(Modifier.height(6.dp))
@@ -1231,6 +1353,13 @@ private fun SettingsScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = { showLog = true }) { Text("Playback log", color = LumenFg) }
+                Spacer(Modifier.height(12.dp))
+                SettingSwitch(
+                    "Debug overlay",
+                    "Show how much CPU and memory Lumen is using, at the top of the screen.",
+                    debugOverlay,
+                    onDebugOverlay,
+                )
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -1241,6 +1370,31 @@ private fun SettingsScreen(
         if (showLog) {
             PlaybackLogDialog { showLog = false }
         }
+    }
+}
+
+/**
+ * One visualizer style, drawn live (or with a stand-in signal while nothing
+ * plays) at a gentle frame rate, so the three side by side stay light.
+ */
+@Composable
+private fun VizPreview(kind: VizKind, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(modifier.clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(LumenBg2)
+                .border(2.dp, if (selected) LumenAccent else Color.Transparent, RoundedCornerShape(12.dp)),
+        ) {
+            Visualizer(kind, LocalVizColors.current, 30, Modifier.fillMaxSize().padding(6.dp), demo = true)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            kind.label,
+            color = if (selected) LumenAccent else LumenDim,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

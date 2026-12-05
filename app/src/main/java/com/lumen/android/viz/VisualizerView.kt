@@ -19,6 +19,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.lumen.android.playback.AudioTap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.PI
+import kotlin.math.sin
+
+/** How many visualizers are on screen; the tap only runs while there's one. */
+private val users = AtomicInteger()
 
 private class Clock {
     val startNs = System.nanoTime()
@@ -29,18 +35,19 @@ private class Clock {
 /**
  * A live visualizer. It pulls audio from [AudioTap] each frame (capped at
  * [fps]), runs the analyser and redraws. On Android 12 and newer a blurred copy
- * underneath gives the neon glow the desktop gets from canvas shadows.
+ * underneath gives the neon glow the desktop gets from canvas shadows. With
+ * [demo] it plays a made-up signal while nothing is playing (for previews).
  */
 @Composable
-fun Visualizer(kind: VizKind, colors: VizColors, fps: Int, modifier: Modifier = Modifier) {
+fun Visualizer(kind: VizKind, colors: VizColors, fps: Int, modifier: Modifier = Modifier, demo: Boolean = false) {
     val spectrum = remember { Spectrum() }
     val state = remember { VizState() }
     val clock = remember { Clock() }
     var frameNs by remember { mutableLongStateOf(0L) }
 
     DisposableEffect(Unit) {
-        AudioTap.enabled = true
-        onDispose { AudioTap.enabled = false }
+        AudioTap.enabled = users.incrementAndGet() > 0
+        onDispose { AudioTap.enabled = users.decrementAndGet() > 0 }
     }
     LaunchedEffect(kind) { state.reset() }
     LaunchedEffect(fps) {
@@ -51,7 +58,9 @@ fun Visualizer(kind: VizKind, colors: VizColors, fps: Int, modifier: Modifier = 
                 if (now - clock.lastNs >= minGap - 2_000_000L) {
                     clock.dt = if (clock.lastNs == 0L) 1 / 60f else ((now - clock.lastNs) / 1e9f).coerceAtMost(0.25f)
                     clock.lastNs = now
-                    if (!AudioTap.read(spectrum.samples)) spectrum.samples.fill(0f)
+                    if (!AudioTap.read(spectrum.samples)) {
+                        if (demo) demoSignal(spectrum.samples, (now - clock.startNs) / 1e9f) else spectrum.samples.fill(0f)
+                    }
                     spectrum.analyse(clock.dt)
                     frameNs = now
                 }
@@ -76,5 +85,26 @@ fun Visualizer(kind: VizKind, colors: VizColors, fps: Int, modifier: Modifier = 
             val t = (frameNs - clock.startNs) / 1e9f
             drawVisualizer(kind, spectrum.frame, colors, state, t, clock.dt, glowPass = false)
         }
+    }
+}
+
+/**
+ * A stand-in for music: a kick-like low thump on a beat, a mid chord that
+ * swells and a little shimmer on top, so a preview has something to draw.
+ * It peaks below full scale (0.4 + 3 × 0.12 + 3 × 0.05).
+ */
+internal fun demoSignal(out: FloatArray, t: Float) {
+    val rate = 44_100f
+    val beat = (t * 2f) % 1f
+    val kick = 0.4f * (1f - beat).let { it * it * it }
+    val swell = 0.5f + 0.5f * sin(t * 0.9f)
+    val shimmer = 0.5f + 0.5f * sin(t * 2.3f + 1f)
+    val start = t - out.size / rate
+    for (i in out.indices) {
+        val x = start + i / rate
+        val w = 2f * PI.toFloat() * x
+        out[i] = kick * sin(w * 55f) +
+            0.12f * swell * (sin(w * 220f) + sin(w * 277f) + sin(w * 330f)) +
+            0.05f * shimmer * (sin(w * 1760f) + sin(w * 3520f) + sin(w * 5274f))
     }
 }
