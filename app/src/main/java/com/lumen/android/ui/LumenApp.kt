@@ -595,14 +595,16 @@ private fun SongList(tracks: List<Track>, currentId: Long?, actions: PlayerActio
     }
     val awayFromTop by remember { derivedStateOf { state.firstVisibleItemIndex > 3 } }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), state = state) {
+        // Room at the end, so the last song can scroll clear of the button.
+        LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(bottom = 64.dp)) {
             itemsIndexed(tracks, key = { _, t -> t.id }) { index, track ->
                 SongRow(track, track.id == currentId, menu) { actions.play(tracks, index) }
             }
         }
+        // Centred, where it can't cover a song's ⋮ button.
         AnimatedVisibility(
             awayFromTop,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(14.dp),
             enter = fadeIn() + scaleIn(),
             exit = fadeOut() + scaleOut(),
         ) {
