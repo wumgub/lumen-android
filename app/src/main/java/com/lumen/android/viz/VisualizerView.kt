@@ -22,6 +22,7 @@ import com.lumen.android.playback.AudioTap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlin.random.Random
 
 /** How many visualizers are on screen; the tap only runs while there's one. */
 private val users = AtomicInteger()
@@ -90,8 +91,8 @@ fun Visualizer(kind: VizKind, colors: VizColors, fps: Int, modifier: Modifier = 
 
 /**
  * A stand-in for music: a kick-like low thump on a beat, a mid chord that
- * swells and a little shimmer on top, so a preview has something to draw.
- * It peaks below full scale (0.4 + 3 × 0.12 + 3 × 0.05).
+ * swells, a little shimmer and a hi-hat-ish tick, so a preview has something
+ * in every band to draw. It peaks below full scale (0.4 + 3 × 0.12 + 3 × 0.05 + 2 × 0.03 + 0.1).
  */
 internal fun demoSignal(out: FloatArray, t: Float) {
     val rate = 44_100f
@@ -99,12 +100,18 @@ internal fun demoSignal(out: FloatArray, t: Float) {
     val kick = 0.4f * (1f - beat).let { it * it * it }
     val swell = 0.5f + 0.5f * sin(t * 0.9f)
     val shimmer = 0.5f + 0.5f * sin(t * 2.3f + 1f)
+    // A noisy snare on the off-beat, which fills the bands the way real music does.
+    val snare = 0.1f * ((beat + 0.5f) % 1f).let { 1f - it }.let { it * it * it * it }
+    val noise = Random(t.toBits())
     val start = t - out.size / rate
     for (i in out.indices) {
         val x = start + i / rate
         val w = 2f * PI.toFloat() * x
         out[i] = kick * sin(w * 55f) +
             0.12f * swell * (sin(w * 220f) + sin(w * 277f) + sin(w * 330f)) +
-            0.05f * shimmer * (sin(w * 1760f) + sin(w * 3520f) + sin(w * 5274f))
+            0.05f * shimmer * (sin(w * 1760f) + sin(w * 3520f) + sin(w * 5274f)) +
+            // Hi-hat territory: the treble band starts near 9 kHz.
+            0.03f * (1f - beat) * (sin(w * 9600f) + sin(w * 12_500f)) +
+            snare * (noise.nextFloat() * 2f - 1f)
     }
 }
