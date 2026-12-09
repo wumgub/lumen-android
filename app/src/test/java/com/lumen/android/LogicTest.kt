@@ -119,7 +119,8 @@ class LogicTest {
         val b = BarBrushes(Color.Red, Color.Blue, 500f)
         // Same height and colour: the very same brush, not a new one each frame.
         assertTrue(b.get(false, 200f) === b.get(false, 200f))
-        assertTrue(b.get(false, 200f) === b.get(false, 201f))
+        assertTrue(b.get(false, 200f) === b.get(false, 200.6f))
+        assertTrue(b.get(false, 200f) !== b.get(false, 201f))
         assertTrue(b.get(false, 200f) !== b.get(true, 200f))
         assertTrue(b.get(false, 50f) !== b.get(false, 400f))
         // Anything from nothing to past the top is fine.

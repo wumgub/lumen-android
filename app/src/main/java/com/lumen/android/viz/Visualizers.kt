@@ -43,25 +43,21 @@ class VizState {
 }
 
 /**
- * The bars' gradients, made once rather than 128 times a frame. A bar's height
- * is rounded to one of [STEPS] levels for its gradient; the bar itself is
- * drawn at its real height, so only the fade's start moves by a pixel or two.
+ * The bars' gradients, made once rather than 128 times a frame: one per colour
+ * and whole-pixel height, so they look exactly as before. Made as they're
+ * first needed, then reused.
  */
 internal class BarBrushes(val accent: Color, val accent2: Color, val baseline: Float) {
-    private val cache = arrayOfNulls<Brush>(2 * STEPS)
+    private val steps = baseline.toInt().coerceAtLeast(1) + 1
+    private val cache = arrayOfNulls<Brush>(2 * steps)
 
     fun get(second: Boolean, h: Float): Brush {
-        val step = ((h / baseline) * (STEPS - 1)).toInt().coerceIn(0, STEPS - 1)
-        val i = (if (second) STEPS else 0) + step
+        val px = h.toInt().coerceIn(0, steps - 1)
+        val i = (if (second) steps else 0) + px
         return cache[i] ?: run {
             val color = if (second) accent2 else accent
-            val top = baseline - baseline * (step + 1) / STEPS
-            Brush.verticalGradient(0f to color, 1f to color.copy(alpha = 0.25f), startY = top, endY = baseline)
+            Brush.verticalGradient(0f to color, 1f to color.copy(alpha = 0.25f), startY = baseline - px, endY = baseline)
         }.also { cache[i] = it }
-    }
-
-    companion object {
-        const val STEPS = 48
     }
 }
 
