@@ -89,6 +89,30 @@ class LogicTest {
     }
 
     @Test
+    fun aBetaComesBeforeItsRelease() {
+        assertTrue(compareVersions("0.4.6-beta.1", "0.4.6") < 0)
+        assertTrue(compareVersions("v0.4.6", "0.4.6-beta.1") > 0)
+        assertTrue(compareVersions("0.4.6-beta.1", "0.4.5") > 0)
+        assertTrue(compareVersions("0.4.6-beta.2", "0.4.6-beta.10") < 0)
+        assertEquals(0, compareVersions("v0.4.6-beta.1", "0.4.6-beta.1"))
+        assertTrue(compareVersions("0.4.6-beta.1", "0.4.7") < 0)
+    }
+
+    @Test
+    fun plainIconsAreFlat() {
+        // Black and White are single solid colours, like Nothing OS's icons.
+        for (id in listOf("black", "white")) {
+            for (part in listOf("bg", "fg")) {
+                val xml = java.io.File("src/main/res/drawable/ic_launcher_${part}_$id.xml").readText()
+                assertTrue("$part $id has a gradient", "gradient" !in xml)
+                assertEquals("$part $id", 1, Regex("fillColor=\"(#[0-9a-f]{8})\"").findAll(xml).map { it.groupValues[1] }.toSet().size)
+            }
+        }
+        assertEquals(0x000000, APP_ICONS.first { it.id == "white" }.color)
+        assertEquals(0xFFFFFF, APP_ICONS.first { it.id == "black" }.color)
+    }
+
+    @Test
     fun themesRoundTrip() {
         val tokens = mapOf("bg" to "#000000", "accent" to "#22d3ee")
         assertEquals(tokens, parseTokens(exportTokens(tokens)))

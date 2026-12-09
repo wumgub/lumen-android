@@ -14,10 +14,26 @@ sealed interface UpdateResult {
     data class Failed(val message: String) : UpdateResult
 }
 
-/** Compare dotted versions numerically ("0.10.0" > "0.9.2"); missing parts count as 0. */
+/**
+ * Compare dotted versions numerically ("0.10.0" > "0.9.2"); missing parts
+ * count as 0. A beta comes before its release: 0.4.6-beta.1 < 0.4.6.
+ */
 fun compareVersions(a: String, b: String): Int {
-    val x = a.removePrefix("v").split('.', '-').map { it.toIntOrNull() ?: 0 }
-    val y = b.removePrefix("v").split('.', '-').map { it.toIntOrNull() ?: 0 }
+    val (x, xBeta) = a.removePrefix("v").split('-', limit = 2).let { it[0] to it.getOrNull(1) }
+    val (y, yBeta) = b.removePrefix("v").split('-', limit = 2).let { it[0] to it.getOrNull(1) }
+    val d = compareParts(x, y)
+    return when {
+        d != 0 -> d
+        xBeta == null && yBeta == null -> 0
+        xBeta == null -> 1
+        yBeta == null -> -1
+        else -> compareParts(xBeta.filter { it.isDigit() || it == '.' }, yBeta.filter { it.isDigit() || it == '.' })
+    }
+}
+
+private fun compareParts(a: String, b: String): Int {
+    val x = a.split('.').map { it.toIntOrNull() ?: 0 }
+    val y = b.split('.').map { it.toIntOrNull() ?: 0 }
     for (i in 0 until maxOf(x.size, y.size)) {
         val d = (x.getOrElse(i) { 0 }).compareTo(y.getOrElse(i) { 0 })
         if (d != 0) return d
