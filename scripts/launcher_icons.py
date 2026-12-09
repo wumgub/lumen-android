@@ -41,10 +41,13 @@ BLACK, WHITE = (0, 0, 0), (255, 255, 255)
 
 
 class Icon:
-    def __init__(self, id, label, tile, bars, glow, light=False, theme=False, haze=None):
+    def __init__(self, id, label, tile, bars, glow, light=False, theme=False, haze=None, flat=False):
         self.id, self.label = id, label
         self.tile, self.bars, self.glow = tile, bars, glow  # 3 stops, 3 stops, 2 colours
         self.light, self.theme = light, theme
+        # Flat: one solid colour each for the tile and the bars, no sheen or
+        # glow, like Nothing OS's icons.
+        self.flat = flat
         # How strong the glow around the bars is.
         self.haze = haze if haze is not None else (0.6 if light else 1.0)
 
@@ -85,11 +88,9 @@ ICONS = [
     ("lime", "Lime", 82), ("green", "Green", 140), ("teal", "Teal", 170), ("cyan", "Cyan", 190),
     ("blue", "Blue", 215), ("indigo", "Indigo", 238), ("purple", "Purple", 268), ("pink", "Pink", 320),
 ]] + [
-    # Plain ones: white bars on black, and black on white.
-    Icon("black", "Black", ((0x1c, 0x1c, 0x1c), (0x0b, 0x0b, 0x0b), BLACK), (WHITE, WHITE, (0xe8, 0xe8, 0xe8)),
-         (WHITE, WHITE), haze=0.35),
-    Icon("white", "White", (WHITE, (0xf6, 0xf6, 0xf6), (0xea, 0xea, 0xea)), ((0x14, 0x14, 0x14), (0x14, 0x14, 0x14), BLACK),
-         (BLACK, BLACK), light=True, haze=0),
+    # Plain flat ones: white bars on black, and black on white.
+    Icon("black", "Black", (BLACK,) * 3, (WHITE,) * 3, (WHITE, WHITE), haze=0, flat=True),
+    Icon("white", "White", (WHITE,) * 3, (BLACK,) * 3, (BLACK, BLACK), light=True, haze=0, flat=True),
 ]
 
 # The five bars, as (x, top of the straight part, its length), in the desktop
@@ -121,6 +122,8 @@ def pill(x, top, length, r, inset):
 
 def background(icon):
     t = icon.tile
+    if icon.flat:
+        return HEAD + f'    <path android:fillColor="{hexs(t[0])}" android:pathData="M0,0 h1344 v1344 h-1344 z" />\n</vector>\n'
     sheen = 0x26 if icon.light else 0x1A
     return (HEAD
             + '    <path android:pathData="M0,0 h1344 v1344 h-1344 z">\n'
@@ -134,6 +137,11 @@ def background(icon):
 
 
 def foreground(icon):
+    if icon.flat:
+        return (HEAD + '    <group android:translateX="160" android:translateY="160">\n'
+                + "".join(f'        <path android:fillColor="{hexs(icon.bars[0])}" android:pathData="{pill(x, top, length, 44, 0)}" />\n'
+                          for x, top, length in BARS)
+                + '    </group>\n</vector>\n')
     g1, g2 = icon.glow
     strength = icon.haze
     out = [HEAD, '    <group android:translateX="160" android:translateY="160">\n',
