@@ -36,16 +36,21 @@ jobs:
         with:
           packages: platform-tools
 
-      # Sign every build with the same committed non-secret debug key, the one the
-      # WebView app used too, so updates install over the top (Android only
-      # allows that when signatures match). Password is the well-known "android".
-      - name: Install shared debug signing key
-        run: |
-          mkdir -p ~/.android
-          cp ci/debug.keystore ~/.android/debug.keystore
-
+      # app/build.gradle signs every build with the committed non-secret debug
+      # key in ci/, so updates install over the top (Android only allows that
+      # when signatures match). Password is the well-known "android".
       - name: Build debug APK and run unit tests
         run: ./gradlew :app:assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace
+
+      # Every APK must carry the shared key's certificate, or it won't install
+      # over the last one.
+      - name: Check the APK is signed with the shared key
+        run: |
+          want=$(keytool -list -v -keystore ci/debug.keystore -storepass android | grep -m1 'SHA256:' | awk '{print $2}' | tr -d ':' | tr A-F a-f)
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          got=$("$apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -m1 'SHA-256 digest' | awk '{print $NF}')
+          echo "want $want"; echo "got  $got"
+          test -n "$want" && test "$want" = "$got"
 
       - name: Name the APK after the ref
         run: cp app/build/outputs/apk/debug/app-debug.apk "Lumen-${GITHUB_REF_NAME}.apk"
