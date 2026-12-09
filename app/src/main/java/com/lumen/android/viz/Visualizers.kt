@@ -33,6 +33,36 @@ data class VizColors(val accent: Color, val accent2: Color, val fg: Color)
 class VizState {
     val peaks = FloatArray(64)
     fun reset() = peaks.fill(0f)
+
+    /** Every peak cap has fallen to the floor. */
+    fun settled() = peaks.all { it <= 0f }
+
+    // Reused every frame rather than made new each time.
+    internal val wavePaths = arrayOf(Path(), Path())
+    internal var brushes = BarBrushes(Color.Unspecified, Color.Unspecified, 0f)
+}
+
+/**
+ * The bars' gradients, made once rather than 128 times a frame. A bar's height
+ * is rounded to one of [STEPS] levels for its gradient; the bar itself is
+ * drawn at its real height, so only the fade's start moves by a pixel or two.
+ */
+internal class BarBrushes(val accent: Color, val accent2: Color, val baseline: Float) {
+    private val cache = arrayOfNulls<Brush>(2 * STEPS)
+
+    fun get(second: Boolean, h: Float): Brush {
+        val step = ((h / baseline) * (STEPS - 1)).toInt().coerceIn(0, STEPS - 1)
+        val i = (if (second) STEPS else 0) + step
+        return cache[i] ?: run {
+            val color = if (second) accent2 else accent
+            val top = baseline - baseline * (step + 1) / STEPS
+            Brush.verticalGradient(0f to color, 1f to color.copy(alpha = 0.25f), startY = top, endY = baseline)
+        }.also { cache[i] = it }
+    }
+
+    companion object {
+        const val STEPS = 48
+    }
 }
 
 /**
@@ -50,7 +80,7 @@ fun DrawScope.drawVisualizer(
 ) {
     when (kind) {
         VizKind.Bars -> bars(frame, colors, state, dt, glowPass)
-        VizKind.Waveform -> waveform(frame, colors, glowPass)
+        VizKind.Waveform -> waveform(frame, colors, state, glowPass)
         VizKind.Radial -> radial(frame, colors, t, glowPass)
     }
 }
@@ -67,25 +97,23 @@ private fun DrawScope.bars(frame: AudioFrame, c: VizColors, s: VizState, dt: Flo
     val baseline = size.height * 0.92f
     // The browser dropped peak caps 0.012 per frame at 60 fps.
     val fall = 0.012f * dt * 60f
+    if (s.brushes.accent != c.accent || s.brushes.accent2 != c.accent2 || s.brushes.baseline != baseline) {
+        s.brushes = BarBrushes(c.accent, c.accent2, baseline)
+    }
+    val brushes = s.brushes
     for (i in 0 until bars) {
         val from = floor(i * step).toInt()
         val to = floor((i + 1) * step).toInt()
         val v = avg(frame.freq, from, to).pow(0.8f) * (1 + i.toFloat() / bars)
         val h = min(1f, v) * baseline * 0.95f
         val x = i * (barW + gap)
-        val color = if (i < bars / 2) c.accent else c.accent2
         if (h > 0.5f) {
-            val brush = Brush.verticalGradient(
-                0f to color,
-                1f to color.copy(alpha = 0.25f),
-                startY = baseline - h,
-                endY = baseline,
-            )
+            val brush = brushes.get(i >= bars / 2, h)
             val r = min(min(barW / 2, 4f * density), h / 2)
             drawRoundRect(brush, Offset(x, baseline - h), Size(barW, h), CornerRadius(r, r))
         }
         if (!glowPass) {
-            s.peaks[i] = maxOf(s.peaks[i] - fall, h / baseline)
+            s.peaks[i] = maxOf(s.peaks[i] - fall, h / baseline).coerceAtLeast(0f)
             val py = baseline - s.peaks[i] * baseline
             drawRect(c.fg, Offset(x, py - 2 * density), Size(barW, 2 * density))
         }
@@ -93,12 +121,13 @@ private fun DrawScope.bars(frame: AudioFrame, c: VizColors, s: VizState, dt: Flo
 }
 
 /** Centred oscilloscope with a mirrored echo. */
-private fun DrawScope.waveform(frame: AudioFrame, c: VizColors, glowPass: Boolean) {
+private fun DrawScope.waveform(frame: AudioFrame, c: VizColors, s: VizState, glowPass: Boolean) {
     val wave = frame.wave
     val mid = size.height / 2
     val amp = size.height * 0.4f * (0.4f + frame.level * 2)
     val slice = size.width / wave.size
-    fun path(mirror: Boolean) = Path().apply {
+    fun path(mirror: Boolean) = s.wavePaths[if (mirror) 1 else 0].apply {
+        reset()
         for (i in wave.indices) {
             val v = (wave[i] - 128) / 128f
             val y = mid + (if (mirror) -v else v) * amp

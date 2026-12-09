@@ -405,6 +405,8 @@ fun LumenApp(playerState: PlayerState, actions: PlayerActions, themeController: 
                     },
                 ),
                 onImmersive = { immersive = true },
+                // The queue, full screen visualizer and Settings open on top.
+                covered = showQueue || immersive || showSettings,
             ) { closeNowPlaying() }
         }
         if (showQueue) {
@@ -878,6 +880,7 @@ private fun NowPlaying(
     prefs: android.content.SharedPreferences,
     menu: NowPlayingMenu,
     onImmersive: () -> Unit,
+    covered: Boolean,
     onClose: () -> Unit,
 ) {
     val title by playerState.title.collectAsState()
@@ -892,7 +895,8 @@ private fun NowPlaying(
     var showViz by remember { mutableStateOf(prefs.getBoolean("showViz", true)) }
     // Picked in Settings, with a preview of each.
     val vizKind = remember { VizKind.of(prefs.getString("viz", null)) }
-    val fps = remember { prefs.getInt("vizFps", 60) }
+    val fps = remember { prefs.getInt(KEY_VIZ_FPS, DEFAULT_VIZ_FPS) }
+    val glow = remember { prefs.getBoolean(KEY_VIZ_GLOW, true) }
     var menuOpen by remember { mutableStateOf(false) }
     val sleepLeft = sleepTimeLeft()
 
@@ -973,7 +977,7 @@ private fun NowPlaying(
                         Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
                             .background(LumenBg2).clickable(onClick = onImmersive),
                     ) {
-                        Visualizer(vizKind, LocalVizColors.current, fps, Modifier.fillMaxSize().padding(8.dp))
+                        Visualizer(vizKind, LocalVizColors.current, fps, Modifier.fillMaxSize().padding(8.dp), glow = glow, active = !covered)
                         Icon(
                             painterResource(R.drawable.ic_fullscreen),
                             contentDescription = "Full screen",
@@ -1073,7 +1077,8 @@ private fun ImmersiveVisualizer(
     val title by playerState.title.collectAsState()
     val artist by playerState.artist.collectAsState()
     val kind = remember { VizKind.of(prefs.getString("viz", null)) }
-    val fps = remember { prefs.getInt("vizFps", 60) }
+    val fps = remember { prefs.getInt(KEY_VIZ_FPS, DEFAULT_VIZ_FPS) }
+    val glow = remember { prefs.getBoolean(KEY_VIZ_GLOW, true) }
     val view = LocalView.current
     DisposableEffect(Unit) {
         val window = (view.context as? Activity)?.window
@@ -1083,7 +1088,7 @@ private fun ImmersiveVisualizer(
         onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
     }
     Box(Modifier.fillMaxSize().background(LumenBg).clickable(onClick = onExit)) {
-        Visualizer(kind, LocalVizColors.current, fps, Modifier.fillMaxSize().padding(16.dp))
+        Visualizer(kind, LocalVizColors.current, fps, Modifier.fillMaxSize().padding(16.dp), glow = glow)
         Column(Modifier.align(Alignment.BottomStart).padding(24.dp)) {
             Text(title ?: "", color = LumenFg, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(artist ?: "", color = LumenDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1203,7 +1208,8 @@ private fun SettingsScreen(
     var balance by remember { mutableStateOf(prefs.getBoolean(BalanceVolume.KEY_BALANCE, true)) }
     var confirmClear by remember { mutableStateOf(false) }
     var cleared by remember { mutableStateOf(false) }
-    var fps by remember { mutableStateOf(prefs.getInt("vizFps", 60)) }
+    var fps by remember { mutableStateOf(prefs.getInt(KEY_VIZ_FPS, DEFAULT_VIZ_FPS)) }
+    var glow by remember { mutableStateOf(prefs.getBoolean(KEY_VIZ_GLOW, true)) }
     var vizKind by remember { mutableStateOf(VizKind.of(prefs.getString("viz", null))) }
     val version = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
@@ -1277,7 +1283,7 @@ private fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     VizKind.entries.forEach { k ->
-                        VizPreview(k, k == vizKind, Modifier.weight(1f)) {
+                        VizPreview(k, k == vizKind, glow, Modifier.weight(1f)) {
                             vizKind = k
                             prefs.edit().putString("viz", k.id).apply()
                         }
@@ -1293,7 +1299,7 @@ private fun SettingsScreen(
                             selected = fps == f,
                             onClick = {
                                 fps = f
-                                prefs.edit().putInt("vizFps", f).apply()
+                                prefs.edit().putInt(KEY_VIZ_FPS, f).apply()
                             },
                             label = { Text("$f fps", fontSize = 12.sp) },
                             colors = FilterChipDefaults.filterChipColors(
@@ -1302,6 +1308,17 @@ private fun SettingsScreen(
                                 labelColor = LumenDim,
                             ),
                         )
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Spacer(Modifier.height(8.dp))
+                    SettingSwitch(
+                        "Glow",
+                        "A soft blurred glow behind the visualizer. Off uses a lot less battery.",
+                        glow,
+                    ) {
+                        glow = it
+                        prefs.edit().putBoolean(KEY_VIZ_GLOW, it).apply()
                     }
                 }
 
@@ -1397,14 +1414,19 @@ private fun SettingsScreen(
  * One visualizer style, drawn live (or with a stand-in signal while nothing
  * plays) at a gentle frame rate, so the three side by side stay light.
  */
+/** Settings → Visualizer: frames a second (30 unless changed) and the glow. */
+internal const val KEY_VIZ_FPS = "vizFps"
+internal const val DEFAULT_VIZ_FPS = 30
+internal const val KEY_VIZ_GLOW = "vizGlow"
+
 @Composable
-private fun VizPreview(kind: VizKind, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun VizPreview(kind: VizKind, selected: Boolean, glow: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Column(modifier.clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(LumenBg2)
                 .border(2.dp, if (selected) LumenAccent else Color.Transparent, RoundedCornerShape(12.dp)),
         ) {
-            Visualizer(kind, LocalVizColors.current, 30, Modifier.fillMaxSize().padding(6.dp), demo = true)
+            Visualizer(kind, LocalVizColors.current, 30, Modifier.fillMaxSize().padding(6.dp), demo = true, glow = glow)
         }
         Spacer(Modifier.height(6.dp))
         Text(

@@ -22,6 +22,9 @@ class AudioFrame {
     var mid = 0f
     var treble = 0f
     var level = 0f
+
+    /** Nothing left to draw: every bin at the floor and a flat waveform. */
+    fun silent() = level == 0f && freq.all { it == 0 }
 }
 
 /**

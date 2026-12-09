@@ -21,6 +21,10 @@ import com.lumen.android.update.compareVersions
 import com.lumen.android.viz.BINS
 import com.lumen.android.viz.FFT_SIZE
 import com.lumen.android.viz.Spectrum
+import com.lumen.android.viz.AudioFrame
+import com.lumen.android.viz.BarBrushes
+import com.lumen.android.viz.VizState
+import androidx.compose.ui.graphics.Color
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -87,6 +91,40 @@ class LogicTest {
         assertTrue(compareVersions("0.10.0", "0.9.2") > 0)
         assertEquals(0, compareVersions("v0.4.0", "0.4"))
         assertTrue(compareVersions("0.3.2", "0.4.0") < 0)
+    }
+
+    @Test
+    fun visualizerRestsOnceTheMusicStops() {
+        val spectrum = Spectrum()
+        // Something playing: not silent.
+        for (i in spectrum.samples.indices) spectrum.samples[i] = sin(2 * PI * 440 * i / 44_100).toFloat() * 0.5f
+        spectrum.analyse(1 / 30f)
+        assertTrue(!spectrum.frame.silent())
+        // Then silence: the smoothing lets it fall for a moment, then it's quiet.
+        spectrum.samples.fill(0f)
+        spectrum.analyse(1 / 30f)
+        assertTrue(!spectrum.frame.silent())
+        repeat(200) { spectrum.analyse(1 / 30f) }
+        assertTrue(spectrum.frame.silent())
+        assertTrue(AudioFrame().silent())
+
+        val state = VizState()
+        assertTrue(state.settled())
+        state.peaks[10] = 0.3f
+        assertTrue(!state.settled())
+    }
+
+    @Test
+    fun barGradientsAreMadeOnce() {
+        val b = BarBrushes(Color.Red, Color.Blue, 500f)
+        // Same height and colour: the very same brush, not a new one each frame.
+        assertTrue(b.get(false, 200f) === b.get(false, 200f))
+        assertTrue(b.get(false, 200f) === b.get(false, 201f))
+        assertTrue(b.get(false, 200f) !== b.get(true, 200f))
+        assertTrue(b.get(false, 50f) !== b.get(false, 400f))
+        // Anything from nothing to past the top is fine.
+        b.get(true, 0f)
+        b.get(true, 9999f)
     }
 
     @Test

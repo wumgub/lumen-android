@@ -105,6 +105,9 @@ object AudioTap {
         return c + ahead
     }
 
+    /** Whether [read] could return anything right now: playing, and someone's listening. */
+    fun hasAudio(): Boolean = enabled && playing
+
     /** Fill [out] with the mono samples that end right now. False means silence. */
     fun read(out: FloatArray): Boolean {
         out.fill(0f)

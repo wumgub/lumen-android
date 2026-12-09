@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -16,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.lumen.android.playback.AudioTap
@@ -23,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
+import kotlinx.coroutines.delay
 
 /** How many visualizers are on screen; the tap only runs while there's one. */
 private val users = AtomicInteger()
@@ -35,25 +39,48 @@ private class Clock {
 
 /**
  * A live visualizer. It pulls audio from [AudioTap] each frame (capped at
- * [fps]), runs the analyser and redraws. On Android 12 and newer a blurred copy
- * underneath gives the neon glow the desktop gets from canvas shadows. With
- * [demo] it plays a made-up signal while nothing is playing (for previews).
+ * [fps]), runs the analyser and redraws. With [glow], on Android 12 and newer,
+ * a blurred copy underneath gives the neon glow the desktop gets from canvas
+ * shadows. With [demo] it plays a made-up signal while nothing is playing (for
+ * previews).
+ *
+ * It only works while it can be seen: [active] false (something covers it) or
+ * scrolled off screen, it stops analysing and drawing and lets the audio tap
+ * rest. Once the music stops and the bars have fallen, it stops redrawing too.
  */
 @Composable
-fun Visualizer(kind: VizKind, colors: VizColors, fps: Int, modifier: Modifier = Modifier, demo: Boolean = false) {
+fun Visualizer(
+    kind: VizKind,
+    colors: VizColors,
+    fps: Int,
+    modifier: Modifier = Modifier,
+    demo: Boolean = false,
+    glow: Boolean = true,
+    active: Boolean = true,
+) {
     val spectrum = remember { Spectrum() }
     val state = remember { VizState() }
     val clock = remember { Clock() }
     var frameNs by remember { mutableLongStateOf(0L) }
+    var onScreen by remember { mutableStateOf(true) }
+    val running = active && onScreen
 
-    DisposableEffect(Unit) {
-        AudioTap.enabled = users.incrementAndGet() > 0
-        onDispose { AudioTap.enabled = users.decrementAndGet() > 0 }
+    DisposableEffect(running) {
+        if (running) AudioTap.enabled = users.incrementAndGet() > 0
+        onDispose { if (running) AudioTap.enabled = users.decrementAndGet() > 0 }
     }
     LaunchedEffect(kind) { state.reset() }
-    LaunchedEffect(fps) {
+    LaunchedEffect(fps, running) {
+        if (!running) return@LaunchedEffect
+        clock.lastNs = 0L
         val minGap = 1_000_000_000L / fps.coerceIn(10, 120)
         while (true) {
+            if (!demo && !AudioTap.hasAudio() && spectrum.frame.silent() && state.settled()) {
+                // Nothing to show and nothing left falling: check back now and then.
+                clock.lastNs = 0L
+                delay(200)
+                continue
+            }
             withFrameNanos { now ->
                 // A little slack so a 60 fps cap on a 60 Hz screen doesn't skip frames.
                 if (now - clock.lastNs >= minGap - 2_000_000L) {
@@ -70,8 +97,15 @@ fun Visualizer(kind: VizKind, colors: VizColors, fps: Int, modifier: Modifier = 
     }
 
     val blur = with(LocalDensity.current) { 10.dp.toPx() }
-    Box(modifier) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    Box(
+        modifier.onGloballyPositioned {
+            // Clipped to the screen and any scrolling parent: empty once scrolled away.
+            val b = it.boundsInWindow()
+            onScreen = b.width > 0f && b.height > 0f
+        },
+    ) {
+        if (!running) return@Box
+        if (glow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Canvas(
                 Modifier.fillMaxSize().graphicsLayer {
                     renderEffect = BlurEffect(blur, blur, TileMode.Decal)
