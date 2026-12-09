@@ -9,6 +9,7 @@ import com.lumen.android.playback.SleepTimer
 import com.lumen.android.playback.Volume
 import com.lumen.android.ui.cpuPercent
 import com.lumen.android.ui.formatKb
+import com.lumen.android.ui.seekSettled
 import com.lumen.android.viz.demoSignal
 import com.lumen.android.theme.APP_ICONS
 import com.lumen.android.theme.IconSwitcher
@@ -86,6 +87,20 @@ class LogicTest {
         assertTrue(compareVersions("0.10.0", "0.9.2") > 0)
         assertEquals(0, compareVersions("v0.4.0", "0.4"))
         assertTrue(compareVersions("0.3.2", "0.4.0") < 0)
+    }
+
+    @Test
+    fun seekBarWaitsForThePlayerToCatchUp() {
+        // Right after dropping the bar at 1:30 the player still says 0:20: keep waiting.
+        assertTrue(!seekSettled(now = 20_000, target = 90_000, sinceMs = 100))
+        // It got there, maybe a little past from playing on.
+        assertTrue(seekSettled(now = 90_000, target = 90_000, sinceMs = 100))
+        assertTrue(seekSettled(now = 90_400, target = 90_000, sinceMs = 300))
+        // Seeking backwards works the same way.
+        assertTrue(!seekSettled(now = 120_000, target = 30_000, sinceMs = 200))
+        assertTrue(seekSettled(now = 30_050, target = 30_000, sinceMs = 200))
+        // Never stuck: after two seconds trust the player whatever it says.
+        assertTrue(seekSettled(now = 20_000, target = 90_000, sinceMs = 2_000))
     }
 
     @Test

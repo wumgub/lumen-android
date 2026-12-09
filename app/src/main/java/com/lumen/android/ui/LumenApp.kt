@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -79,6 +80,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -898,14 +900,26 @@ private fun NowPlaying(
     var duration by remember { mutableStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
     var dragFrac by remember { mutableStateOf(0f) }
+    // Where the last seek went, and when. The player takes a moment to report
+    // the new position, so until it does the bar stays where it was dropped
+    // instead of flicking back.
+    var seekTarget by remember { mutableStateOf<Long?>(null) }
+    var seekAt by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(currentId) {
+        seekTarget = null
         while (true) {
             if (!dragging) {
-                position = actions.position()
+                val now = actions.position()
                 duration = actions.duration().coerceAtLeast(0L)
+                position = seekTarget?.let { target ->
+                    if (seekSettled(now, target, SystemClock.elapsedRealtime() - seekAt)) {
+                        seekTarget = null
+                        now
+                    } else target + (SystemClock.elapsedRealtime() - seekAt)
+                } ?: now
             }
-            delay(500)
+            delay(if (seekTarget != null) 100 else 500)
         }
     }
 
@@ -987,7 +1001,11 @@ private fun NowPlaying(
                 value = frac,
                 onValueChange = { dragging = true; dragFrac = it },
                 onValueChangeFinished = {
-                    actions.seek((dragFrac * duration).toLong())
+                    val target = (dragFrac * duration).toLong()
+                    actions.seek(target)
+                    seekTarget = target
+                    seekAt = SystemClock.elapsedRealtime()
+                    position = target
                     dragging = false
                 },
                 colors = sliderColors(),
@@ -1890,3 +1908,11 @@ private fun audioPermission(): String =
     } else {
         Manifest.permission.READ_EXTERNAL_STORAGE
     }
+
+/**
+ * Whether the player has caught up with a seek to [target] made [sinceMs] ago,
+ * now that it reports [now]: it's at the target (or a little past it, from
+ * playing on), or it's been two seconds and we stop waiting.
+ */
+internal fun seekSettled(now: Long, target: Long, sinceMs: Long): Boolean =
+    sinceMs >= 2000 || now in (target - 500)..(target + sinceMs + 1000)
