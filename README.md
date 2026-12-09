@@ -29,13 +29,34 @@ stats and edits come across on first launch.
 
 ## Installing
 
+It needs Android 8.0 or newer.
+
+### With Obtainium (updates itself)
+
+[Obtainium](https://github.com/ImranR98/Obtainium) installs apps straight from
+their GitHub releases and keeps them updated, so you never have to come back here.
+Get it from F-Droid or its releases page, then tap **Add App** and paste:
+
+```
+https://github.com/wumgub/lumen-android
+```
+
+Leave the rest as it is. Obtainium checks for new versions in the background and
+notifies you when one's out. Want the betas too? Turn on **Include prereleases**
+in the app's settings in Obtainium.
+
+### By hand
+
 Grab the latest `Lumen-*.apk` from the
 [releases page](https://github.com/wumgub/lumen-android/releases/latest) and open it
 on the phone. Android warns about installing apps from outside the Play Store, and
 since it isn't signed with a paid developer certificate you might get an extra
 "unknown app" prompt too. Both are normal for a sideloaded build.
 
-It needs Android 8.0 or newer.
+New versions install over the top and keep your library, playlists and settings.
+The one exception is 0.4.6-beta.2: older builds were signed with a different key
+each time, so if you're coming from 0.4.5 or earlier, uninstall first, just this
+once.
 
 ## Building it
 
